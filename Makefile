@@ -1,7 +1,7 @@
 .PHONY: build run
 
 build:
-	@go build -o ./out/api ./cmd
+	@go build -trimpath -ldflags="-s -w" -o ./out/api ./cmd/api
 
 run: build
 	@./out/api

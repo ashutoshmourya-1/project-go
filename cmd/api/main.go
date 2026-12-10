@@ -6,15 +6,14 @@ import (
 	"time"
 
 	"github.com/ashutosh/project-go/internal/config"
+	"github.com/ashutosh/project-go/internal/handlers"
 )
 
 func main() {
 	cfg := config.MustLoadConfig()
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"status":"ok"}`))
-	})
+	mux.HandleFunc("GET /healthz", handlers.Healthz)
 
 	server := &http.Server{
 		Addr:         ":" + cfg.Port,
