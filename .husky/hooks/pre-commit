@@ -9,4 +9,4 @@ if [ ! -d .git ]; then
 fi
 
 # Add your pre-commit commands here
-make run
+make build
