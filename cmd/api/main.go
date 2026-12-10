@@ -6,11 +6,17 @@ import (
 	"time"
 
 	"github.com/ashutosh/project-go/internal/config"
+	"github.com/ashutosh/project-go/internal/db"
 	"github.com/ashutosh/project-go/internal/handlers"
 )
 
 func main() {
 	cfg := config.MustLoadConfig()
+
+	_, err := db.Connect(cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("db.Connect: %v", err)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handlers.Healthz)
