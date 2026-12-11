@@ -1,5 +1,3 @@
-// Package ratelimit is a small per-key token bucket (key = client name).
-// Isse ek LLM loop me phas ke DB pe 1000 queries/sec nahi maar sakta.
 package ratelimit
 
 import (
@@ -14,13 +12,12 @@ type bucket struct {
 
 type Limiter struct {
 	mu      sync.Mutex
-	rate    float64 // tokens per second
+	rate    float64
 	burst   float64
 	buckets map[string]*bucket
 	now     func() time.Time
 }
 
-// New: perMinute requests per minute, burst = short spike allowed.
 func New(perMinute, burst int) *Limiter {
 	return &Limiter{
 		rate:    float64(perMinute) / 60.0,
@@ -30,8 +27,6 @@ func New(perMinute, burst int) *Limiter {
 	}
 }
 
-// Allow consumes one token for key. Returns false if over limit,
-// plus how long to wait before retrying.
 func (l *Limiter) Allow(key string) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

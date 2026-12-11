@@ -7,16 +7,15 @@ import (
 	"unicode/utf8"
 )
 
-// tokenKind batata hai ki token kis type ka hai.
 type tokenKind int
 
 const (
-	tkWord        tokenKind = iota // unquoted identifier / keyword (lowercased)
-	tkQuotedIdent                  // "Quoted Identifier" (case preserved)
-	tkString                       // '...', E'...', $tag$...$tag$
+	tkWord        tokenKind = iota 
+	tkQuotedIdent 
+	tkString 
 	tkNumber
-	tkParam // $1
-	tkPunct // ; ( ) , . and operators
+	tkParam
+	tkPunct
 )
 
 type token struct {
@@ -25,15 +24,6 @@ type token struct {
 	pos  int
 }
 
-// lex is a small PostgreSQL tokenizer.
-//
-// Iska kaam full parsing nahi hai: bas itna samajhna hai ki kaunsa text
-// comment hai, kaunsa string literal hai, aur kaunsa asli keyword hai.
-// Isse `/* DROP */`, `'; DELETE ...'` ya `$$...$$` jaise tricks se guard
-// confuse nahi hota. Comments drop kar diye jaate hain.
-//
-// Kuch bhi unterminated mila (string, comment, quoted ident) to error:
-// fail closed.
 func lex(sql string) ([]token, error) {
 	var toks []token
 	i := 0
@@ -46,13 +36,11 @@ func lex(sql string) ([]token, error) {
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v':
 			i++
 
-		// -- line comment
 		case c == '-' && i+1 < n && sql[i+1] == '-':
 			for i < n && sql[i] != '\n' {
 				i++
 			}
 
-		// /* block comment */ (Postgres me nested ho sakte hain)
 		case c == '/' && i+1 < n && sql[i+1] == '*':
 			start := i
 			depth := 0
@@ -76,7 +64,6 @@ func lex(sql string) ([]token, error) {
 				return nil, fmt.Errorf("unterminated block comment at %d", start)
 			}
 
-		// 'string literal'
 		case c == '\'':
 			end, err := scanQuoted(sql, i, '\'', false)
 			if err != nil {
@@ -85,7 +72,6 @@ func lex(sql string) ([]token, error) {
 			toks = append(toks, token{tkString, sql[i:end], i})
 			i = end
 
-		// "quoted identifier"
 		case c == '"':
 			end, err := scanQuoted(sql, i, '"', false)
 			if err != nil {
@@ -95,7 +81,6 @@ func lex(sql string) ([]token, error) {
 			toks = append(toks, token{tkQuotedIdent, inner, i})
 			i = end
 
-		// $1 param or $tag$ dollar-quoted string
 		case c == '$':
 			if i+1 < n && sql[i+1] >= '0' && sql[i+1] <= '9' {
 				j := i + 1
@@ -138,7 +123,6 @@ func lex(sql string) ([]token, error) {
 			}
 			word := strings.ToLower(sql[i:j])
 
-			// String prefixes: E'..' (backslash escapes), B'..', X'..', U&'..'
 			if j < n && sql[j] == '\'' && (word == "e" || word == "b" || word == "x" || word == "n") {
 				end, err := scanQuoted(sql, j, '\'', word == "e")
 				if err != nil {
@@ -165,7 +149,6 @@ func lex(sql string) ([]token, error) {
 			i = j
 
 		default:
-			// Punctuation / operators: one char at a time is enough for our checks.
 			_, size := utf8.DecodeRuneInString(sql[i:])
 			toks = append(toks, token{tkPunct, sql[i : i+size], i})
 			i += size
@@ -174,8 +157,6 @@ func lex(sql string) ([]token, error) {
 	return toks, nil
 }
 
-// scanQuoted returns the index just past the closing quote.
-// Doubled quote (” or "") is an escape. backslash=true ho to \' bhi escape hai (E-strings).
 func scanQuoted(s string, start int, q byte, backslash bool) (int, error) {
 	i := start + 1
 	for i < len(s) {

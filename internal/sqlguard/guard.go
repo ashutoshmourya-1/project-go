@@ -1,10 +1,3 @@
-// Package sqlguard decides whether an LLM-written SQL query may run.
-//
-// IMPORTANT: Ye guard security ki *ek* layer hai, akeli nahi. Asli suraksha
-// Postgres ke read-only role + READ ONLY transaction se aati hai
-// (migrations/001_mcp_readonly_role.sql dekho). Guard ka kaam hai galat
-// queries ko DB tak pahuchne se pehle hi rok dena, saaf reason ke saath,
-// aur har rejection ko monitor karna.
 package sqlguard
 
 import (
@@ -14,7 +7,6 @@ import (
 	"strings"
 )
 
-// Reason codes metrics/audit labels me use hote hain, isliye fixed set hai.
 const (
 	CodeEmpty           = "empty"
 	CodeTooLong         = "too_long"
@@ -27,8 +19,6 @@ const (
 	CodeLockingClause   = "locking_clause"
 )
 
-// RejectError explains why a query was refused. Message LLM ko wapas jaata hai
-// taaki wo apni query sudhar sake.
 type RejectError struct {
 	Code   string
 	Detail string
@@ -41,29 +31,20 @@ func reject(code, format string, args ...any) *RejectError {
 }
 
 type Options struct {
-	MaxQueryBytes int // default 10_000
+	MaxQueryBytes int 
 }
 
 type Checked struct {
-	SQL         string // trailing semicolon hata ke
-	Kind        string // select | with | values | table | explain
-	Fingerprint string // stable hash for audit logs (SQL text metrics label me kabhi mat daalna)
+	SQL         string 
+	Kind        string 
+	Fingerprint string
 }
 
-// Statement kis keyword se shuru ho sakta hai.
 var allowedStart = map[string]bool{
 	"select": true, "with": true, "values": true, "table": true, "explain": true,
 }
 
-// Ye words query me kahin bhi aaye (string/comment/quoted ident ke bahar) to reject.
-// Multi-statement pehle hi block hai, to yaha mainly wo cheezein hain jo
-// SELECT/WITH ke andar ghus sakti hain:
-//   - data-modifying CTE:  WITH x AS (DELETE ... RETURNING *) SELECT ...
-//   - SELECT ... INTO new_table
-//   - EXPLAIN ANALYZE (query ko actually execute karta hai)
-//
-// Baaki DDL words defense-in-depth ke liye hain. Common column names
-// (comment, start, lock, ...) jaan-boojh ke list me nahi hain.
+
 var blockedKeywords = map[string]bool{
 	"insert": true, "update": true, "delete": true, "merge": true, "upsert": true,
 	"into":    true,
@@ -75,8 +56,7 @@ var blockedKeywords = map[string]bool{
 	"listen": true, "notify": true, "unlisten": true, "discard": true,
 }
 
-// Functions jo file system, network, sleep (DoS), locks, server control, ya
-// dynamic SQL (query_to_xml('DELETE...')) tak pahuch dete hain.
+
 var blockedFuncs = map[string]bool{
 	"pg_sleep": true, "pg_sleep_for": true, "pg_sleep_until": true,
 	"pg_stat_file": true, "pg_file_write": true, "pg_file_rename": true, "pg_file_unlink": true,
@@ -86,7 +66,7 @@ var blockedFuncs = map[string]bool{
 	"query_to_xml": true, "query_to_xmlschema": true, "query_to_xml_and_xmlschema": true,
 	"cursor_to_xml": true, "cursor_to_xmlschema": true,
 	"pg_import_system_collations": true,
-	"txid_current":                true, "pg_current_xact_id": true, // ye ek naya transaction ID allocate karte hain
+	"txid_current":                true, "pg_current_xact_id": true, 
 }
 
 var blockedFuncPrefixes = []string{
@@ -96,15 +76,13 @@ var blockedFuncPrefixes = []string{
 	"pg_backup_", "pg_wal_replay_",
 }
 
-// Sensitive catalogs. Read-only role se bhi inko block rakho.
 var blockedRelations = map[string]bool{
 	"pg_authid": true, "pg_shadow": true, "pg_user_mapping": true, "pg_user_mappings": true,
 	"pg_hba_file_rules": true, "pg_ident_file_mappings": true, "pg_file_settings": true,
-	"pg_stat_activity": true, // dusre sessions ki queries (aur unme secrets) dikha sakta hai
+	"pg_stat_activity": true,
 	"pg_largeobject":   true,
 }
 
-// Check validates one SQL query. Returns *RejectError on refusal.
 func Check(sql string, opt Options) (*Checked, error) {
 	if opt.MaxQueryBytes <= 0 {
 		opt.MaxQueryBytes = 10_000
@@ -127,7 +105,6 @@ func Check(sql string, opt Options) (*Checked, error) {
 		return nil, reject(CodeEmpty, "query has no statement (only comments?)")
 	}
 
-	// Sirf ek statement. Ek trailing ';' allowed hai.
 	for i, t := range toks {
 		if t.kind == tkPunct && t.val == ";" {
 			if i != len(toks)-1 {
@@ -144,8 +121,6 @@ func Check(sql string, opt Options) (*Checked, error) {
 		}
 	}
 
-	// Pehla token SELECT / WITH / VALUES / TABLE / EXPLAIN hona chahiye.
-	// Opening brackets allowed: (SELECT 1) UNION (SELECT 2)
 	first := 0
 	for first < len(toks) && toks[first].kind == tkPunct && toks[first].val == "(" {
 		first++
@@ -172,7 +147,6 @@ func Check(sql string, opt Options) (*Checked, error) {
 			if blockedKeywords[name] {
 				return nil, reject(CodeBlockedKeyword, "keyword %s is not allowed", strings.ToUpper(name))
 			}
-			// FOR UPDATE / FOR SHARE / FOR NO KEY UPDATE / FOR KEY SHARE: row locks
 			if name == "for" && next != nil && next.kind == tkWord {
 				switch next.val {
 				case "update", "share", "no", "key":
@@ -180,7 +154,6 @@ func Check(sql string, opt Options) (*Checked, error) {
 				}
 			}
 		case tkQuotedIdent:
-			// "pg_sleep"(5) ya "pg_authid" bhi pakdo.
 			name = strings.ToLower(t.val)
 		default:
 			continue
@@ -209,8 +182,6 @@ func isBlockedFunc(name string) bool {
 	return false
 }
 
-// fingerprint literals ko '?' se replace karke hash banata hai, taaki
-// "same shape" wali queries logs me group ho sakein (jaise pg_stat_statements).
 func fingerprint(toks []token) string {
 	var b strings.Builder
 	for _, t := range toks {

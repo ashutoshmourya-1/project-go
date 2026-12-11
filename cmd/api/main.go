@@ -11,39 +11,43 @@ import (
 	"time"
 
 	"github.com/ashutosh/project-go/internal/config"
-	"github.com/ashutosh/project-go/internal/db"
-	"github.com/ashutosh/project-go/internal/handlers"
-	"github.com/ashutosh/project-go/internal/mcp"
+	"github.com/ashutosh/project-go/internal/mcp-server"
 )
 
 func main() {
 	cfg, mcpCfg := config.MustLoadConfig()
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 
-	_, err := db.Connect(cfg.DatabaseURL)
-	if err != nil {
-		log.Fatalf("db.Connect: %v", err)
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	mcpSrv, err := mcp.New(ctx, mcpCfg, logger)
+	mcpSrv, err := mcp_server.New(ctx, mcpCfg, logger)
 	if err != nil {
 		log.Fatalf("mcp server: %v", err)
 	}
 	defer mcpSrv.Close()
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", handlers.Healthz)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"status":"ok"}`))
+	})
+	mux.Handle("/mcp", mcpSrv.Handler())
 
 	server := &http.Server{
-		Addr:         ":" + cfg.Port,
-		Handler:      mux,
-		ReadTimeout:  time.Second * 10,
-		WriteTimeout: time.Second * 10,
-		IdleTimeout:  time.Second * 20,
+		Addr:        ":" + cfg.Port,
+		Handler:     mux,
+		ReadTimeout: time.Second * 10,
+		IdleTimeout: time.Second * 20,
 	}
+
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		server.Shutdown(shutdownCtx)
+	}()
 
 	log.Printf("Server started on http://localhost:%v", cfg.Port)
 	if err := server.ListenAndServe(); err != nil {

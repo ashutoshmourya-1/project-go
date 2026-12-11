@@ -68,7 +68,7 @@ func MustLoadConfig() (SeverConfig, MCPConfig) {
 			panic("MCP_CLIENT_TOKENS: bad entry, want name:token")
 		}
 		if len(tok) < 32 {
-			panic("MCP_CLIENT_TOKENS: token for is too short (min 32 chars)")
+			panic("MCP_CLIENT_TOKENS: token is too short (min 32 chars)")
 		}
 		mcpCfg.ClientTokens[name] = sha256.Sum256([]byte(tok))
 	}

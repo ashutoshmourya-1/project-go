@@ -1,4 +1,4 @@
-package mcp
+package mcp_server
 
 import (
 	"context"
@@ -51,7 +51,6 @@ func (s *Server) rateLimit(next http.Handler) http.Handler {
 			client = ti.UserID
 		}
 		if ok, wait := s.limiter.Allow(client); !ok {
-			s.log.Warn("mcp rate limited", "client", client)
 			s.log.Warn("mcp rate limited", "client", client)
 			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
