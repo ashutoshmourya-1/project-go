@@ -24,11 +24,15 @@ type MCPConfig struct {
 	MaxCellBytes     int                 // MCP_MAX_CELL_BYTES, default 2000
 	MaxQueryBytes    int                 // MCP_MAX_QUERY_BYTES, default 10000
 	MaxConns         int32               // MCP_MAX_CONNS, default 5
-	RatePerMinute    int                 // MCP_RATE_PER_MIN, default 60
+	RatePerMinute    float64             // MCP_RATE_PER_MIN, default 60
 	RateBurst        int                 // MCP_RATE_BURST, default 10
 	AllowedSchemas   []string            // MCP_ALLOWED_SCHEMAS, default "public"
 	ExtraRedact      []string            // MCP_REDACT_EXTRA, comma-separated regex parts
 	AuditLogFile     string              // MCP_AUDIT_LOG_FILE, default "mcp-audit.log"
+	OAuthIssuer      string
+	OAuthScope       string
+	OAuthAudience    string
+	OAuthJWKSURL     string
 }
 
 func MustLoadConfig() (SeverConfig, MCPConfig) {
@@ -41,11 +45,15 @@ func MustLoadConfig() (SeverConfig, MCPConfig) {
 	mcpCfg := MCPConfig{
 		DatabaseURL:      os.Getenv("MCP_DATABASE_URL"),
 		StatementTimeout: envDuration("MCP_STATEMENT_TIMEOUT", 5*time.Second),
+		OAuthIssuer:      envStr("OAUTH_ISSUER", ""),
+		OAuthJWKSURL:     envStr("OAUTH_JWKS_URL", ""),
+		OAuthAudience:    envStr("OAUTH_AUDIENCE", ""),
+		OAuthScope:       envStr("OAUTH_SCOPE", "mcp:tools"),
 		MaxRows:          envInt("MCP_MAX_ROWS", 200),
 		MaxCellBytes:     envInt("MCP_MAX_CELL_BYTES", 2000),
 		MaxQueryBytes:    envInt("MCP_MAX_QUERY_BYTES", 10_000),
 		MaxConns:         int32(envInt("MCP_MAX_CONNS", 5)),
-		RatePerMinute:    envInt("MCP_RATE_PER_MIN", 60),
+		RatePerMinute:    envFloat("MCP_RATE_PER_MIN", 60),
 		RateBurst:        envInt("MCP_RATE_BURST", 10),
 		AllowedSchemas:   envList("MCP_ALLOWED_SCHEMAS", "public"),
 		ExtraRedact:      envList("MCP_REDACT_EXTRA", ""),
@@ -72,8 +80,11 @@ func MustLoadConfig() (SeverConfig, MCPConfig) {
 		}
 		mcpCfg.ClientTokens[name] = sha256.Sum256([]byte(tok))
 	}
-	if len(mcpCfg.ClientTokens) == 0 {
-		panic("MCP_CLIENT_TOKENS is required: the MCP endpoint never runs without auth")
+	if len(mcpCfg.ClientTokens) == 0 && mcpCfg.OAuthIssuer == "" {
+		panic("set OAUTH_ISSUER (OAuth) or MCP_CLIENT_TOKENS: the MCP endpoint never runs without auth")
+	}
+	if mcpCfg.OAuthIssuer != "" && mcpCfg.OAuthAudience == "" {
+		panic("OAUTH_AUDIENCE is required with OAUTH_ISSUER (your MCP server URL)")
 	}
 	if mcpCfg.MaxRows < 1 || mcpCfg.MaxRows > 10_000 {
 		panic("MCP_MAX_ROWS must be between 1 and 10000")
@@ -111,6 +122,13 @@ func envStr(k, def string) string {
 
 func envInt(k string, def int) int {
 	if v, err := strconv.Atoi(os.Getenv(k)); err == nil {
+		return v
+	}
+	return def
+}
+
+func envFloat(k string, def float64) float64 {
+	if v, err := strconv.ParseFloat(os.Getenv(k), 64); err == nil {
 		return v
 	}
 	return def

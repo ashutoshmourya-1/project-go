@@ -2,10 +2,9 @@ package mcp_server
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -16,31 +15,39 @@ import (
 const maxBodyBytes = 64 << 10
 
 func (s *Server) Handler() http.Handler {
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s.mcp }, nil)
+	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s.mcp }, &mcp.StreamableHTTPOptions{DisableLocalhostProtection: true})
+
+	u, err := url.Parse(s.cfg.OAuthAudience)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		panic(err)
+	}
 
 	var h http.Handler = mcpHandler
 	h = s.rateLimit(h)
-	h = auth.RequireBearerToken(s.verifyToken, nil)(h)
+	h = auth.RequireBearerToken(s.verifyToken, &auth.RequireBearerTokenOptions{
+		ResourceMetadataURL: u.Scheme + "://" + u.Host + "/.well-known/oauth-protected-resource",
+		Scopes:              []string{s.cfg.OAuthScope},
+	})(h)
 	h = limitBody(h)
 	h = s.accessLog(h)
 	return h
 }
 
-func (s *Server) verifyToken(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-	sum := sha256.Sum256([]byte(token))
-	matched := ""
-	for name, want := range s.cfg.ClientTokens {
-		if subtle.ConstantTimeCompare(sum[:], want[:]) == 1 {
-			matched = name
-		}
-	}
-	if matched == "" {
-		s.log.Warn("mcp authentication failed")
+func (s *Server) verifyToken(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
+	claims, err := s.oauth.Verify(ctx, token)
+	if err != nil {
+		s.log.Warn("mcp oauth token rejected", "reason", err.Error(), "remote", r.RemoteAddr)
 		return nil, auth.ErrInvalidToken
 	}
+	user := claims.Username
+	if user == "" {
+		user = claims.Subject
+	}
 	return &auth.TokenInfo{
-		UserID:     matched,
-		Expiration: time.Now().Add(time.Hour),
+		UserID:     user,
+		Scopes:     claims.Scopes,
+		Expiration: claims.ExpiresAt,
+		Extra:      map[string]any{"sub": claims.Subject, "azp": claims.ClientID},
 	}, nil
 }
 
@@ -72,19 +79,6 @@ type statusRecorder struct {
 	status int
 }
 
-func (r *statusRecorder) WriteHeader(code int) {
-	r.status = code
-	r.ResponseWriter.WriteHeader(code)
-}
-
-func (r *statusRecorder) Flush() {
-	if f, ok := r.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-}
-
-func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
-
 func (s *Server) accessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
@@ -100,3 +94,16 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 		)
 	})
 }
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }

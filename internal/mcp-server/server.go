@@ -14,11 +14,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ashutosh/project-go/internal/config"
+	"github.com/ashutosh/project-go/internal/db"
 	"github.com/ashutosh/project-go/internal/logs"
+	"github.com/ashutosh/project-go/internal/oauth"
 	"github.com/ashutosh/project-go/internal/ratelimit"
 	"github.com/ashutosh/project-go/internal/safeout"
 	"github.com/ashutosh/project-go/internal/sqlguard"
-	"github.com/ashutosh/project-go/internal/db"
 )
 
 type Server struct {
@@ -30,6 +31,7 @@ type Server struct {
 	limiter  *ratelimit.Limiter
 	mcp      *mcp.Server
 	auditOut *os.File
+	oauth    *oauth.Verifier
 }
 
 func New(ctx context.Context, cfg config.MCPConfig, log *slog.Logger) (*Server, error) {
@@ -67,8 +69,21 @@ func New(ctx context.Context, cfg config.MCPConfig, log *slog.Logger) (*Server, 
 		pool:     pool,
 		exec:     &db.Executor{Pool: pool, Cfg: cfg, Redactor: redactor},
 		audit:    logs.NewRecorder(slog.New(slog.NewJSONHandler(auditW, nil))),
-		limiter:  ratelimit.New(cfg.RatePerMinute, cfg.RateBurst),
+		limiter:  ratelimit.New(cfg.RatePerMinute/60.0, int64(cfg.RateBurst)),
 		auditOut: auditFile,
+	}
+
+	if cfg.OAuthIssuer != "" {
+		v, err := oauth.New(oauth.Config{
+			Issuer:   cfg.OAuthIssuer,
+			JWKSURL:  cfg.OAuthJWKSURL,
+			Audience: cfg.OAuthAudience,
+		})
+		if err != nil {
+			pool.Close()
+			return nil, err
+		}
+		s.oauth = v
 	}
 
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "postgres-readonly", Version: "v0.1.0"}, &mcp.ServerOptions{
@@ -88,7 +103,6 @@ func (s *Server) Close() {
 		}
 	}
 }
-
 
 func (s *Server) registerTools() {
 	mcp.AddTool(s.mcp, &mcp.Tool{
@@ -190,7 +204,7 @@ type DescribeTableIn struct {
 type DescribeTableOut struct {
 	Columns          *db.QueryResult `json:"columns"`
 	Indexes          *db.QueryResult `json:"indexes"`
-	SensitiveColumns []string     `json:"sensitive_columns,omitempty"`
+	SensitiveColumns []string        `json:"sensitive_columns,omitempty"`
 }
 
 func (s *Server) describeTable(ctx context.Context, req *mcp.CallToolRequest, in DescribeTableIn) (*mcp.CallToolResult, DescribeTableOut, error) {

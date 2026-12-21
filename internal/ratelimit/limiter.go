@@ -2,52 +2,53 @@ package ratelimit
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-type bucket struct {
-	tokens float64
-	last   time.Time
+type entry struct {
+	tat atomic.Int64
 }
 
 type Limiter struct {
-	mu      sync.Mutex
-	rate    float64
-	burst   float64
-	buckets map[string]*bucket
-	now     func() time.Time
+	interwal int64
+	window   int64
+	entries  sync.Map
+
+	now func() int64
 }
 
-func New(perMinute, burst int) *Limiter {
+func New(rate float64, capacity int64) *Limiter {
+	if rate <= 0 || capacity < 1 {
+		panic("ratelimit: rate must be > 0 and capacity >= 1")
+	}
+	interwal := int64(float64(time.Second) / rate)
+	start := time.Now()
 	return &Limiter{
-		rate:    float64(perMinute) / 60.0,
-		burst:   float64(burst),
-		buckets: make(map[string]*bucket),
-		now:     time.Now,
+		interwal: interwal,
+		window:   interwal * capacity,
+		now:      func() int64 { return int64(time.Since(start)) },
 	}
 }
 
-func (l *Limiter) Allow(key string) (bool, time.Duration) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+func (l *Limiter) get(client string) *entry {
+	e, _ := l.entries.LoadOrStore(client, &entry{})
+	return e.(*entry)
+}
+
+func (l *Limiter) Allow(client string) (bool, time.Duration) {
 	now := l.now()
-	b, ok := l.buckets[key]
-	if !ok {
-		b = &bucket{tokens: l.burst, last: now}
-		l.buckets[key] = b
+	e := l.get(client)
+	for {
+		tat := e.tat.Load()
+		newTat := max(tat, now) + l.interwal
+		allow := newTat - l.window
+
+		if allow > now {
+			return false, time.Duration(allow - now)
+		}
+		if e.tat.CompareAndSwap(tat, newTat) {
+			return true, 0
+		}
 	}
-	b.tokens += now.Sub(b.last).Seconds() * l.rate
-	if b.tokens > l.burst {
-		b.tokens = l.burst
-	}
-	b.last = now
-	if b.tokens >= 1 {
-		b.tokens--
-		return true, 0
-	}
-	if l.rate <= 0 {
-		return false, time.Minute
-	}
-	wait := time.Duration((1 - b.tokens) / l.rate * float64(time.Second))
-	return false, wait
 }
