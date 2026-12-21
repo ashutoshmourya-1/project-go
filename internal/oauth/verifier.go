@@ -75,7 +75,7 @@ func (c *Claims) HasScope(s string) bool {
 
 type Verifier struct {
 	cfg Config
-	now func() time.Time // tests me override
+	now func() time.Time
 
 	mu          sync.Mutex
 	keys        map[string]*rsa.PublicKey
@@ -107,7 +107,6 @@ type header struct {
 	Kid string `json:"kid"`
 }
 
-// audience JSON me string ya []string dono ho sakta hai.
 type audience []string
 
 func (a *audience) UnmarshalJSON(b []byte) error {
@@ -135,7 +134,6 @@ type rawClaims struct {
 	Username string   `json:"preferred_username"`
 }
 
-// Verify checks raw (the token without "Bearer ").
 func (v *Verifier) Verify(ctx context.Context, raw string) (*Claims, error) {
 	if raw == "" || len(raw) > maxTokenBytes {
 		return nil, invalid("bad token length")

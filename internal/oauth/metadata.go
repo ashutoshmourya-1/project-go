@@ -5,8 +5,6 @@ import (
 	"net/http"
 )
 
-// Metadata is the RFC 9728 Protected Resource Metadata document.
-// Claude isse seekhta hai ki login kahan karna hai (authorization_servers).
 type Metadata struct {
 	Resource               string   `json:"resource"`
 	AuthorizationServers   []string `json:"authorization_servers"`
@@ -15,8 +13,6 @@ type Metadata struct {
 	ResourceName           string   `json:"resource_name,omitempty"`
 }
 
-// MetadataHandler serves m as JSON. Ye public document hai (koi secret nahi),
-// isliye CORS khula hai taaki browser-based clients (MCP Inspector) bhi padh sakein.
 func MetadataHandler(m Metadata) http.Handler {
 	if len(m.BearerMethodsSupported) == 0 {
 		m.BearerMethodsSupported = []string{"header"}
